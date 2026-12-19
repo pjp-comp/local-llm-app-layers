@@ -34,6 +34,7 @@ from ollama import AsyncClient
 from config import CHAT_MODEL, NUM_CTX, OLLAMA_URL, REQUEST_TIMEOUT_S
 from prompts import load_prompt, render
 from rag import Index, format_context
+from tracing import llm_attrs, span
 
 SERVER_SCRIPT = Path(__file__).parent / "mcp_server" / "helpdesk_server.py"
 DB_PATH = Path(__file__).parent / "data" / "helpdesk.db"
@@ -97,7 +98,13 @@ def is_read_only(tool) -> bool:
 
 def result_text(result) -> str:
     text = "\n".join(c.text for c in result.content if c.type == "text")
-    return f"ERROR: {text}" if result.is_error else text
+    if result.is_error:
+        return f"ERROR: {text}"
+    # An empty list arrives as NO content blocks. Stage 8 eval: given "", the model invented
+    # two tickets (#1234, #5678). Say explicitly that there is nothing.
+    if not text.strip() or text.strip() in {"[]", "{}"}:
+        return "EMPTY RESULT: the tool returned no records (for example, the user has no tickets). Say so; do not invent any."
+    return text
 
 
 def server_params() -> StdioServerParameters:
@@ -179,8 +186,12 @@ class Agent:
                     {"role": "user", "content": question}]
 
         for step in range(1, MAX_STEPS + 1):
-            res = await self.llm.chat(model=CHAT_MODEL, messages=messages, tools=self.ollama_tools,
-                                      options={"temperature": 0, "num_ctx": NUM_CTX, "num_predict": 512})
+            with span("chat", purpose=f"agent_step_{step}", prompt_version=PROMPT_VERSION,
+                      **{"gen_ai.operation.name": "chat", "gen_ai.request.model": CHAT_MODEL}) as a:
+                res = await self.llm.chat(model=CHAT_MODEL, messages=messages, tools=self.ollama_tools,
+                                          options={"temperature": 0, "num_ctx": NUM_CTX, "num_predict": 512})
+                llm_attrs(a, res)
+                a["tool_calls"] = [c.function.name for c in (res.message.tool_calls or [])]
             messages.append(res.message)                 # assistant msg (maybe with tool_calls)
             if not res.message.tool_calls:
                 answer = res.message.content
@@ -191,7 +202,13 @@ class Agent:
                     shown = {k: v for k, v in args.items()}
                     print(f"      🔧 step {step}: {name}({json.dumps(shown, ensure_ascii=False)})")
                 self._exec_args = args
-                out = await self.call_tool(name, args)
+                with span("execute_tool", **{"gen_ai.operation.name": "execute_tool",
+                                             "gen_ai.tool.name": name}) as a:
+                    out = await self.call_tool(name, args)
+                    # arguments are NOT recorded (may hold user data); only the outcome class
+                    a["result"] = ("pending_confirmation" if out == self.decline_message else
+                                   "error" if out.startswith("ERROR") else
+                                   "no_results" if out == NO_RESULTS else "ok")
                 self.trace["tool_calls"].append({"tool": name, "args": self._exec_args, "result": out[:300]})
                 if verbose:
                     print(f"         ↳ {out[:200]}")

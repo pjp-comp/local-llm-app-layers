@@ -35,6 +35,7 @@ from config import CHAT_MODEL, NUM_CTX, OLLAMA_URL
 from prompts import load_prompt, render
 from rag import Index, format_context
 from router import Route, Router, embed_query
+from tracing import llm_attrs, span
 from stage4_mcp_tools import COMPANY, MIN_SCORE, TOP_K, server_params
 from stage6_guardrails import GuardedAssistant, principal_for
 
@@ -84,11 +85,15 @@ class SmartAssistant:
         prefix-cache counter (`prompt_eval_cached_count`, dropped by the python lib)."""
         for i, model in enumerate(models):
             try:
-                r = await asyncio.wait_for(self.http.post("/api/chat", json={
-                    "model": model, "messages": messages, "options": options,
-                    "stream": False, "keep_alive": KEEP_ALIVE}), TIMEOUT_S)
-                r.raise_for_status()
-                d = r.json()
+                with span("chat", purpose="answer", fallback=i > 0,
+                          **{"gen_ai.operation.name": "chat", "gen_ai.request.model": model,
+                             "gen_ai.request.temperature": options.get("temperature")}) as a:
+                    r = await asyncio.wait_for(self.http.post("/api/chat", json={
+                        "model": model, "messages": messages, "options": options,
+                        "stream": False, "keep_alive": KEEP_ALIVE}), TIMEOUT_S)
+                    r.raise_for_status()
+                    d = r.json()
+                    llm_attrs(a, d)
                 notes.append(f"{model}: prompt {d.get('prompt_eval_count', 0)} tok "
                              f"({d.get('prompt_eval_cached_count', 0)} reused from KV cache), "
                              f"output {d.get('eval_count', 0)} tok")
@@ -105,7 +110,9 @@ class SmartAssistant:
         elapsed = lambda: time.perf_counter() - t0
 
         # 1. free input guards
-        v = g.check_input_fast(question)
+        with span("guard_input_fast") as a:
+            v = g.check_input_fast(question)
+            a["verdict"], a["failed"] = "pass" if v.allowed else "block", [c.name for c in v.failed]
         if not v.allowed:
             return Turn(v.message, "blocked", elapsed(), cache="skipped (blocked before lookup)",
                         notes=[f"blocked by {[c.name for c in v.failed]}"])
@@ -113,24 +120,33 @@ class SmartAssistant:
         # 2. exact cache: no model call at all. Safe to skip the intent judge: only
         #    texts that already passed it (same normalised text) were ever stored.
         ns = self.ns(p, index)
-        hit = self.cache.get_exact(ns, v.text)
+        with span("cache_lookup", kind="exact", namespace=ns) as a:
+            hit = self.cache.get_exact(ns, v.text)
+            a["cache"] = "hit" if hit else "miss"
         if hit:
             return Turn(hit.answer, "cache_exact", elapsed(), cache="exact hit")
 
         # 3-4. one embedding (shared), then the LLM intent judge
         qvec = embed_query(v.text)
-        v = await g.judge_intent(v)
+        with span("guard_input_judge") as a:
+            v = await g.judge_intent(v)
+            a["verdict"], a["category"] = "pass" if v.allowed else "block", v.category
         calls = ["intent_judge(3b)"]
         if not v.allowed:
             return Turn(v.message, "blocked", elapsed(), llm_calls=calls, cache="skipped (blocked)",
                         notes=[f"blocked by {[c.name for c in v.failed]}"])
 
         # 5. route
-        route = self.router.route(qvec, v.category)
+        with span("route") as a:
+            route = self.router.route(qvec, v.category)
+            a["route"], a["reason"] = route.name, route.reason
+            a["votes"] = {k: round(x, 2) for k, x in route.votes.items()}
         models = force_models or route.models
 
         if route.name == "agent":
-            t6 = await self.guarded.ask(p, question, allow_actions, index=index, vin=v)
+            with span("agent", prompt_version="helpdesk_agent/v2") as a:
+                t6 = await self.guarded.ask(p, question, allow_actions, index=index, vin=v)
+                a["stage6_result"] = t6.stage
             n_tools = len(t6.trace.get("tool_calls", []))
             calls += [f"agent(8b) x{n_tools + 1}"] + (["grounding(8b)"] if t6.output_verdict and any(
                 c.name == "grounding_judge" and c.ms > 0 for c in t6.output_verdict.checks) else [])
@@ -158,7 +174,10 @@ class SmartAssistant:
             return Turn(NO_DOCS_ANSWER, "faq_nodocs", elapsed(), route, "", calls,
                         cache="not cached (no handbook match; answer is free)")
         top = hits[0][0].id
-        lk = await self.cache.get_semantic(ns, v.text, qvec, top)
+        with span("cache_lookup", kind="semantic", namespace=ns) as a:
+            lk = await self.cache.get_semantic(ns, v.text, qvec, top)
+            a["cache"] = "hit" if lk.hit else f"miss:{lk.rejected_by or 'empty'}"
+            a["best_similarity"] = round(lk.best_similarity, 3)
         if lk.verifier_ms:
             calls.append("cache_verifier(8b)")
         if lk.hit:
@@ -177,8 +196,11 @@ class SmartAssistant:
         calls.append(f"answer({model})")
 
         trace = {"sources": [c.id for c, _ in hits], "tool_calls": [], "pending_actions": []}
-        vout = await g.check_output(ans, evidence=self.guarded.evidence(p, v.text, trace, index), trace=trace,
-                                    prompt_template=self.faq_template, grounding=True)
+        with span("guard_output") as a:
+            vout = await g.check_output(ans, evidence=self.guarded.evidence(p, v.text, trace, index), trace=trace,
+                                        prompt_template=self.faq_template, grounding=True)
+            a["verdict"] = "pass" if vout.allowed and vout.text == ans else "fixed" if vout.allowed else "block"
+            a["failed"] = [c.name for c in vout.failed]
         if any(c.name == "grounding_judge" and c.ms > 0 for c in vout.checks):
             calls.append("grounding(8b)")
         notes += [f"output guard {c.name}: {c.detail}" for c in vout.failed]
@@ -189,11 +211,13 @@ class SmartAssistant:
             (not vout.allowed or vout.text != ans, "changed by output guardrails"),
             (p.name.lower() in ans.lower(), "mentions the user by name"),
         ] if cond]
-        if why_not:
-            stored = "not stored: " + ", ".join(why_not)
-        else:
-            self.cache.put(ns, v.text, vout.text, qvec, top)
-            stored = "stored"
+        with span("cache_store") as a:
+            if why_not:
+                stored = "not stored: " + ", ".join(why_not)
+            else:
+                self.cache.put(ns, v.text, vout.text, qvec, top)
+                stored = "stored"
+            a["cache"] = stored
         return Turn(vout.text, "faq", elapsed(), route, model, calls, cache=f"{miss} → {stored}",
                     notes=notes, fallback=fb)
 

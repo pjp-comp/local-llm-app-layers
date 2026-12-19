@@ -34,6 +34,7 @@ import numpy as np
 from ollama import AsyncClient
 
 from config import CHAT_MODEL, NUM_CTX, OLLAMA_URL, REQUEST_TIMEOUT_S
+from tracing import llm_attrs, span
 
 CACHE_PATH = Path(__file__).parent / "data" / "cache.db"
 SCHEMA_VERSION = "c1"
@@ -122,10 +123,13 @@ class ResponseCache:
             return lk
         t = time.perf_counter()                                            # gate 3
         try:
-            res = await self.llm.chat(model=VERIFIER_MODEL, format=VERIFIER_SCHEMA,
-                                      options={"temperature": 0, "num_ctx": NUM_CTX, "num_predict": 20},
-                                      messages=[{"role": "system", "content": VERIFIER_SYSTEM},
-                                                {"role": "user", "content": f"ANSWER: {answer}\nNEW: {question}"}])
+            with span("chat", purpose="cache_verifier",
+                      **{"gen_ai.operation.name": "chat", "gen_ai.request.model": VERIFIER_MODEL}) as a:
+                res = await self.llm.chat(model=VERIFIER_MODEL, format=VERIFIER_SCHEMA,
+                                          options={"temperature": 0, "num_ctx": NUM_CTX, "num_predict": 20},
+                                          messages=[{"role": "system", "content": VERIFIER_SYSTEM},
+                                                    {"role": "user", "content": f"ANSWER: {answer}\nNEW: {question}"}])
+                llm_attrs(a, res)
             reuse = bool(json.loads(res.message.content)["reuse"])
         except Exception:                                                  # fail safe = MISS
             reuse = False

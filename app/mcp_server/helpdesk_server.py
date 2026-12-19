@@ -82,8 +82,10 @@ def _employee(conn, employee_id: str) -> sqlite3.Row:
 # ─────────────────────────────────────────────────────────────────────────────
 @server.tool(annotations=ToolAnnotations(title="Get leave balance", read_only_hint=True))
 def get_leave_balance(employee_id: str) -> dict:
-    """Get the current user's annual leave balance (days total, used and remaining).
-    Use when the user asks how much leave or vacation they have left."""
+    """Get the current user's OWN annual leave balance: days total, used/taken and remaining.
+    Use whenever the user asks about THEIR leave, vacation, holiday or days off that they
+    have left, remaining, used, taken or available (e.g. "what's left of my holiday allowance?").
+    For general leave RULES (entitlements, carry-over) use search_handbook instead."""
     with db() as conn:
         e = _employee(conn, employee_id)
     return {"employee": e["name"], "contract": e["contract"], "days_total": e["leave_total"],

@@ -5,3 +5,5 @@ __pycache__/
 app/data/index/
 .env
 app/Modelfile.helpdesk
+app/data/eval_runs/
+.pytest_cache/

@@ -17,6 +17,7 @@ import numpy as np
 
 from config import EMBED_MODEL
 from llm import client
+from tracing import span
 
 HANDBOOK_DIR = Path(__file__).parent / "data" / "handbook"
 INDEX_DIR = Path(__file__).parent / "data" / "index"
@@ -104,10 +105,12 @@ def load_chunks(folder: Path = HANDBOOK_DIR) -> list[Chunk]:
 # ─────────────────────────────────────────────────────────────────────────────
 def embed(texts: list[str]) -> np.ndarray:
     """Batch-embed and L2-normalise (so dot product == cosine similarity)."""
-    try:
-        res = client.embed(model=EMBED_MODEL, input=texts)
-    except httpx.ConnectError:
-        raise ConnectionError("cannot reach Ollama") from None
+    with span("embeddings", **{"gen_ai.operation.name": "embeddings", "gen_ai.request.model": EMBED_MODEL,
+                               "texts": len(texts)}):
+        try:
+            res = client.embed(model=EMBED_MODEL, input=texts)
+        except httpx.ConnectError:
+            raise ConnectionError("cannot reach Ollama") from None
     vecs = np.array(res.embeddings, dtype=np.float32)
     return vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
 
@@ -159,15 +162,22 @@ class Index:
         `qvec`: an already-computed query vector (stage 7 reuses one embedding
         for router, semantic cache and retrieval).
         """
-        allowed = np.array([scopes is None or c.scope in scopes for c in self.chunks])
-        if not allowed.any():
-            return []
-        q = qvec if qvec is not None else embed([(QUERY_PREFIX if use_prefix else "") + query])[0]
-        scores = self.vectors @ q                  # cosine similarity for every chunk
-        scores[~allowed] = -np.inf
-        order = np.argsort(-scores)[:k]
-        return [(self.chunks[i], float(scores[i])) for i in order
-                if np.isfinite(scores[i]) and scores[i] >= min_score]
+        with span("retrieve", k=k, min_score=min_score, index_version=self.version,
+                  scopes=sorted(scopes) if scopes else None) as a:
+            allowed = np.array([scopes is None or c.scope in scopes for c in self.chunks])
+            if not allowed.any():
+                a["chunks"] = []
+                return []
+            q = qvec if qvec is not None else embed([(QUERY_PREFIX if use_prefix else "") + query])[0]
+            scores = self.vectors @ q                  # cosine similarity for every chunk
+            scores[~allowed] = -np.inf
+            order = np.argsort(-scores)[:k]
+            hits = [(self.chunks[i], float(scores[i])) for i in order
+                    if np.isfinite(scores[i]) and scores[i] >= min_score]
+            # top_score even when below min_score: low scores reveal gaps in the docs (§3.5)
+            a["top_score"] = round(float(scores[order[0]]), 3) if np.isfinite(scores[order[0]]) else None
+            a["chunks"] = [f"{c.id}:{s:.2f}" for c, s in hits]
+            return hits
 
 
 def format_context(hits: list[tuple[Chunk, float]]) -> str:

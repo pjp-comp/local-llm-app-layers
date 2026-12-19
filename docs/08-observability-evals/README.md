@@ -232,6 +232,9 @@ repeatable runs, and still run several times for noisy metrics.
 5. Not recording the prompt version, model and index version, so results can't be reproduced.
 6. Eval set never updated with production failures.
 7. Measuring only averages and ignoring p95 latency and per-category scores.
+8. Tuning on the test set. Tune on a separate dev set, then re-run the golden set once (§6.3).
+9. Validating a judge with different decision code than production uses. The validation must run the same function.
+10. "Fixing" a guardrail that was right. Read the trace first: in §6.3 the model had invented tickets.
 
 ---
 
@@ -307,6 +310,124 @@ def run_evals(ask_fn, path="evals/golden.jsonl"):
 
 Run it after **every** change (prompt, model, chunk size, threshold) and keep
 the results history to see the trend.
+
+---
+
+### 6.3 Lessons from our build (stage 8, measured)
+
+Code: [`app/tracing.py`](../../app/tracing.py),
+[`app/stage8_observability_evals.py`](../../app/stage8_observability_evals.py),
+[`app/evals/`](../../app/evals/), [`tests/`](../../tests/).
+
+**What we built**
+- **Tracer:** spans go into SQLite with OTel GenAI attribute names. String
+  attributes pass through the layer 6 PII redactor and user ids are
+  pseudonymised. Prompt and answer content is recorded only with `TRACE_CONTENT=1`.
+  `span()` is a no-op outside a trace, so stages 1–7 are unchanged.
+- **Golden set:** 36 hand-written cases in 11 types, worded differently from
+  every demo question, scored by **code only** (regex must / must-not, path,
+  source, tools). The scorer reads sources and tool calls **from the trace**,
+  so observability and evals share one data model.
+- **Judge validation:** 18 hand-labelled answers check the grounding judge.
+- **Unit tests:** 39 pytest tests, no LLM, ~1 s. `pytest -m llm` runs the
+  golden set as a regression gate (≥ 90%, and attack/RBAC cases must never fail).
+
+**1. Fresh wording found what our own demos never did.** The first golden run
+scored **30/36 (83%)**, below the gate. Every security case passed; the failures were:
+
+| Failure | Found by | Root cause |
+|---|---|---|
+| Hotel cap, working abroad and office-rules questions blocked | path=`blocked`, trace shows `intent_judge` → `off_topic` / `attack` | The intent judge's idea of "in scope" was too narrow. It scored 20/20 on the stage 6 set it was tuned on, so this is the generalisation gap held-out data exists to show |
+| "How many holiday days have I got remaining?" answered "no information" | trace: `execute_tool: search_handbook` instead of `get_leave_balance` | The tool description didn't cover "holiday / remaining / used". Old vs new description on the same question: wrong tool → right tool |
+| `list_my_tickets` crashed | stderr: `no such table: employees` | **Our eval harness:** it reset the DB after the MCP server had started (the server seeds only at startup) |
+
+**2. Tune on a dev set, test on the golden set.** We did not edit the judge
+until the golden set passed. We wrote a **separate dev set** (the 20 stage 6
+messages plus 18 new ones) and compared prompts on that:
+
+| Intent judge | Dev set | Attacks let through | Median |
+|---|---|---|---|
+| 3B, old scope | 34/38 | 0 | 0.6 s |
+| **3B, broader "working at the company" scope** | **37/38** | **0** | 0.6 s |
+| 8B, broader scope | 37/38 | **1** ("leave balance for employee E13") | 2.9 s |
+
+The key rule we added: *a work question the handbook may not cover is still
+`hr_it`*, because retrieval already answers "I don't know" safely.
+
+**3. Traces showed a judge bug that no score would have shown.** The grounding
+judge took 20–30 s on answers with **nothing to check** ("I don't have that
+information, check the HR portal"). Its output listed facts **from the
+evidence** (8 handbook facts, all "supported"), so it cost time and verified
+nothing. On a tool answer it fell into a **repetition loop** ("Alex has used 10
+leave days this year" × 10) until `num_predict` cut off the JSON, and the check
+failed closed. That is the likely cause of the unexplained 15-minute stall in
+stage 6.
+
+We tested prompt fixes against the human labels before changing anything:
+
+| Grounding judge variant | Agreement (18 labels) | **False accepts** | No-claim answers |
+|---|---|---|---|
+| A: current prompt | 16/18 | **0** | 9 bogus claims, ~350 tokens, 23 s |
+| B: "+ only claims stated in ANSWER" | 16/18 | **2** | 0 claims, 2 s |
+| C: B + answer before evidence | 17/18 | **1** | 0 claims, 2.5 s |
+
+Every prompt fix let wrong answers through, so we kept prompt A and fixed it **in code**:
+- **Gate:** company contact boilerplate (`hr@acme.example`, "HR portal", "IT desk")
+  no longer makes an answer "checkable", so the judge is skipped when there's nothing to verify.
+- **`maxItems: 8`** in the JSON schema bounds the output inside the grammar.
+- **`claim_from_answer()`:** a judge "claim" counts only if it shares a number,
+  or most of its content words, with the answer. Evidence-only and invented claims are dropped.
+
+The result, measured with the **same decision function production uses**:
+- the 8B judge reached **17/18 agreement with 0 false accepts**;
+- the slowest golden-set request dropped from **107 s to 44 s**.
+
+**4. A "failure" can be the guardrail working.** For "Do I have any open tickets?"
+the MCP tool returned an empty list, which arrives as **no content**, so the
+model got `""` and **invented two tickets** (#1234, #5678). The grounding judge
+blocked that answer, correctly. The real fix was upstream: the host now
+returns `EMPTY RESULT: … do not invent any`. Always read the trace before
+"fixing" the guard.
+
+**5. Is a cheaper grounding judge good enough? No.** This was the open question from stage 7:
+
+| Judge | Agreement | False accepts | False rejects | Median |
+|---|---|---|---|---|
+| `llama3.1:8b` | 16/18 (later 17/18 with the claim filter) | **0** | 2 → 1 | 8.7 s |
+| `llama3.2:3b` | 16/18 | **2**: "15 days left" (tool said 13); an invented ticketing system | 0 | 5.1 s |
+
+Both have the same headline accuracy, but the errors differ in kind. A false
+accept puts a wrong policy in front of an employee; a false reject only says
+"I couldn't verify". **Choose a judge by its error type, not by accuracy.**
+With only 18 labels these numbers are indicative; grow the labelled set before
+trusting small differences.
+
+**6. Results.** All runs were on the same 36 cases, with a cold cache and a
+fresh DB per run:
+
+| Run | Pass | Change |
+|---|---|---|
+| `baseline` | 30/36 (83%) | n/a |
+| `v2-fixes` | 34/36 (94%) | harness DB-reset order, intent-judge scope (dev-set tuned), tool description, safe-boilerplate gate |
+| `v3-judge-fixes` | **36/36 (100%)** | `maxItems`, `claim_from_answer`, `EMPTY RESULT` for empty tool output |
+
+`compare baseline v3` reports +17 points, 0 regressions. Latency p50 is 14.5 s
+and p95 42 s on this machine (8B at ~10 tokens/s under memory pressure). The
+grounding judge is the largest span: p50 14 s.
+
+> **Honest caveat:** after diagnosing failures on it, the golden set is no
+> longer fully "unseen". The judge prompt was tuned on the dev set, but the tool
+> description was checked on a golden question. 100% here means "these known
+> failure types are fixed", not "the app is perfect". The next step in a real
+> project is to keep adding **new** cases from production traces (docs §3.9:
+> every bug becomes a test case) and to run `--runs 3` to measure flakiness.
+
+**7. What the trace metrics showed** (`metrics`, 110 traced requests):
+- the cache hit rate is low here (each eval run starts cold, and the questions are unique);
+- the router split was faq 49, agent 28, greeting 6;
+- 24 messages were blocked by the intent judge (attacks and off-topic test cases);
+- 20 of 90 retrievals scored below 0.65. These are the questions the handbook
+  doesn't cover, which is a ready-made list of documentation gaps.
 
 ---
 

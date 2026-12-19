@@ -25,7 +25,7 @@ python app/stage0_check.py          # verifies Ollama, models and sample data
 | 5 | `python app/stage5_rbac_oauth.py demo` / `serve` / `token <user>` | [RBAC + OAuth](docs/05-rbac-oauth/README.md) | ✅ |
 | 6 | `python app/stage6_guardrails.py demo` / `check "…"` / `chat` | [Guardrails](docs/06-guardrails/README.md) | ✅ |
 | 7 | `python app/stage7_cache_router.py demo` / `route "…"` / `chat` / `stats` / `clear` | [Cache + Router](docs/07-cache-router/README.md) | ✅ |
-| 8 | `python app/stage8_observability_evals.py` | [Observability + Evals](docs/08-observability-evals/README.md) | ⏳ |
+| 8 | `python app/stage8_observability_evals.py eval` / `compare A B` / `retrieval` / `judges` / `traces` / `metrics` / `ask "…"` | [Observability + Evals](docs/08-observability-evals/README.md) | ✅ |
 
 ## Project layout
 
@@ -51,10 +51,22 @@ app/
   stage6_guardrails.py       guarded assistant; 16 labelled attack/benign cases, scored
   router.py                  embedding-kNN router: greeting (3B) | faq (8B, cacheable) | agent (8B + tools)
   cache.py                   SQLite response cache: exact + semantic (3 gates), namespaced by permissions
-  stage7_cache_router.py     cache + router around stage 6; 15 scripted cases incl. RBAC and fallback
+  stage7_cache_router.py     cache + router around stage 6; 19 scripted cases incl. RBAC and fallback
+  tracing.py                 spans in SQLite (OTel GenAI attribute names), PII-redacted, content opt-in
+  evals/golden.jsonl         36 hand-written eval cases, 11 types (fresh wording)
+  evals/grounding_labels.jsonl  18 human-labelled answers to validate the grounding judge
+  stage8_observability_evals.py  eval runner (scores from traces), compare/regression gate, metrics
+tests/                       pytest: 39 fast unit tests (no LLM) + `-m llm` golden-set gate
 docs/                        one concept guide per layer
 ```
 
 Demo users (stage 5+): `priya`, `alex` (employee), `sam` (hr_admin), `casey` (contractor); password = `<username>-pass`. Fictional data, demo only.
+
+## Tests
+
+```bash
+pytest                 # 39 unit tests, no LLM, ~1 s
+pytest -m llm          # golden set + retrieval through real models (slow, ~10 min)
+```
 
 Switch models without editing code: `CHAT_MODEL=llama3.2:3b python app/stage1_api_call.py chat`
