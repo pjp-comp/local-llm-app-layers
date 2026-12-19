@@ -1,0 +1,19 @@
+# Stage 0-2: API call + system prompt
+requests==2.34.2
+ollama==0.6.3
+pydantic==2.14.4
+
+# Stage 3: RAG (vector store)
+numpy==2.5.5
+
+# Stage 4: MCP tools (SDK v2: FastMCP renamed MCPServer; protocol 2026-07-28)
+mcp==2.3.0
+
+# Stage 5: RBAC + OAuth (HTTP API, JWT access tokens)
+fastapi==0.168.3
+uvicorn==0.58.0
+PyJWT==2.15.1
+python-multipart==0.0.36
+
+# Later stages (added when we reach them):
+# pytest         -> stage 8 (evals)

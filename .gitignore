@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+app/data/index/
+.env
+app/Modelfile.helpdesk

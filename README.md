@@ -1,0 +1,60 @@
+# HelpDesk Buddy: Learning the 8 Layers of an LLM App with Ollama
+
+A small internal-assistant app built one layer at a time, fully local.
+
+- 📍 Plan: [ROADMAP.md](ROADMAP.md)
+- 📚 Concept guides: [docs/](docs/README.md)
+
+## Setup
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python app/stage0_check.py          # verifies Ollama, models and sample data
+```
+
+## Stages
+
+| Stage | Run | Layer | Status |
+|---|---|---|---|
+| 0 | `python app/stage0_check.py` | Setup check | ✅ |
+| 1 | `python app/stage1_api_call.py demo` / `chat` | [API call](docs/01-api-call/README.md) | ✅ |
+| 2 | `python app/stage2_system_prompt.py compare` / `chat` / `show` / `modelfile` | [System prompt](docs/02-system-prompt/README.md) | ✅ |
+| 3 | `python app/stage3_rag.py index` / `search "…"` / `ask "…"` / `compare` / `chat` | [RAG](docs/03-rag/README.md) | ✅ |
+| 4 | `python app/stage4_mcp_tools.py inspect` / `demo` / `ask "…"` / `chat --user priya\|alex\|sam` | [MCP tools](docs/04-mcp-tools/README.md) | ✅ |
+| 5 | `python app/stage5_rbac_oauth.py demo` / `serve` / `token <user>` | [RBAC + OAuth](docs/05-rbac-oauth/README.md) | ✅ |
+| 6 | `python app/stage6_guardrails.py demo` / `check "…"` / `chat` | [Guardrails](docs/06-guardrails/README.md) | ✅ |
+| 7 | `python app/stage7_cache_router.py demo` / `route "…"` / `chat` / `stats` / `clear` | [Cache + Router](docs/07-cache-router/README.md) | ✅ |
+| 8 | `python app/stage8_observability_evals.py` | [Observability + Evals](docs/08-observability-evals/README.md) | ⏳ |
+
+## Project layout
+
+```
+app/
+  config.py                  shared settings (models, Ollama URL, options); override via env vars
+  llm.py                     shared streaming chat helper with metrics (used from stage 2 on)
+  prompts.py                 load + render versioned prompt templates ({{variables}})
+  rag.py                     chunk by heading, embed, numpy index (auto-rebuilt), scoped retrieval
+  prompts/                   helpdesk_system.v1/v2 (stage 2), helpdesk_rag.v1 (stage 3), helpdesk_agent.v1/v2 (stage 4)
+  data/handbook/             sample company policies (fictional "Acme Corp")
+    hr-confidential/         HR-admin-only docs (used for RBAC in stage 5)
+  stage0_check.py
+  stage1_api_call.py         raw HTTP: request/response, streaming, statelessness, temperature, JSON
+  stage2_system_prompt.py    no prompt vs v1 vs v2; chat with prompt; Modelfile SYSTEM
+  stage3_rag.py              retrieval scores, grounded + cited answers, stage 2 vs 3 comparison
+  mcp_server/helpdesk_server.py  MCP server: leave balance, tickets (SQLite), handbook:// resources
+  stage4_mcp_tools.py        MCP host: tool loop, identity injection, confirm write tools, agentic RAG
+  auth.py                    demo OAuth server (code + PKCE, JWT) + token verification + RBAC
+  stage5_api.py              FastAPI: /oauth/*, /me, /ask (role-filtered RAG + tools), /leave/{id}
+  stage5_rbac_oauth.py       demo: login flow, 11 attack checks, RBAC checks; serve; token
+  guardrails.py              input (size, injection regex, PII mask, intent judge) + output checks
+  stage6_guardrails.py       guarded assistant; 16 labelled attack/benign cases, scored
+  router.py                  embedding-kNN router: greeting (3B) | faq (8B, cacheable) | agent (8B + tools)
+  cache.py                   SQLite response cache: exact + semantic (3 gates), namespaced by permissions
+  stage7_cache_router.py     cache + router around stage 6; 15 scripted cases incl. RBAC and fallback
+docs/                        one concept guide per layer
+```
+
+Demo users (stage 5+): `priya`, `alex` (employee), `sam` (hr_admin), `casey` (contractor); password = `<username>-pass`. Fictional data, demo only.
+
+Switch models without editing code: `CHAT_MODEL=llama3.2:3b python app/stage1_api_call.py chat`
