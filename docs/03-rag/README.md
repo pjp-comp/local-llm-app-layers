@@ -281,6 +281,36 @@ for c, s in hits:
 `search_query:` prefixes and compare the scores; ask something not in the
 handbook and check that it says "I don't know".
 
+### 6.1 Run it in this repo (stage 3)
+
+Code: [app/stage3_rag.py](../../app/stage3_rag.py) (the CLI) and
+[app/rag.py](../../app/rag.py) (chunking, embedding, retrieval). The source
+documents are in [app/data/handbook/](../../app/data/handbook/). The index is
+built into `app/data/index/`, which is git-ignored, so the first run creates it.
+
+```bash
+python app/stage3_rag.py index                          # (re)build the index and list the chunks
+python app/stage3_rag.py search "carry over leave"      # retrieval only: scores, no LLM
+python app/stage3_rag.py ask "How many sick days do I get?"
+python app/stage3_rag.py compare                        # stage 2 (no docs) vs stage 3 (RAG)
+python app/stage3_rag.py chat                           # /sources shows what was retrieved
+```
+
+**What to watch:**
+- **search:** read the scores. Retrieval is the part you can debug without an
+  LLM, and most bad RAG answers start with bad retrieval.
+- **compare:** without documents the model invents a policy. With them it
+  answers with sources, or says it doesn't know.
+- **The leak problem:** stage 3 has no access control, so a confidential HR
+  document can be retrieved for anyone. Stage 5 fixes this by filtering by
+  permission **before** ranking ([app/rag.py](../../app/rag.py), guide 5).
+
+**Change one thing:** add a short `.md` file to the handbook, run `index`, and
+`search` for it. Then set `QUERY_PREFIX = ""` in `rag.py` and compare the
+scores (put it back afterwards).
+
+**Measured later:** guide 8 scores retrieval on the golden set (hit@k, MRR).
+
 ---
 
 ## 7. Checklist: you understand this when you can…

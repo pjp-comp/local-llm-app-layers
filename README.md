@@ -2,8 +2,10 @@
 
 A small internal-assistant app built one layer at a time, fully local.
 
+**Quick start:** `python app/final/server.py`, then open http://127.0.0.1:8000 and sign in as `priya` / `priya-pass`.
+
 - 📍 Plan: [ROADMAP.md](ROADMAP.md)
-- 📚 Concept guides: [docs/](docs/README.md)
+- 📚 Concept guides: [docs/](docs/README.md) · [Glossary](docs/GLOSSARY.md)
 
 ## Setup
 
@@ -26,6 +28,7 @@ python app/stage0_check.py          # verifies Ollama, models and sample data
 | 6 | `python app/stage6_guardrails.py demo` / `check "…"` / `chat` | [Guardrails](docs/06-guardrails/README.md) | ✅ |
 | 7 | `python app/stage7_cache_router.py demo` / `route "…"` / `chat` / `stats` / `clear` | [Cache + Router](docs/07-cache-router/README.md) | ✅ |
 | 8 | `python app/stage8_observability_evals.py eval` / `compare A B` / `retrieval` / `judges` / `traces` / `metrics` / `ask "…"` | [Observability + Evals](docs/08-observability-evals/README.md) | ✅ |
+| **Final** | `python app/final/server.py` → http://127.0.0.1:8000 · `python app/final/smoke_test.py` | [All 8 layers in one app](app/final/README.md) | ✅ |
 
 ## Project layout
 
@@ -56,6 +59,9 @@ app/
   evals/golden.jsonl         36 hand-written eval cases, 11 types (fresh wording)
   evals/grounding_labels.jsonl  18 human-labelled answers to validate the grounding judge
   stage8_observability_evals.py  eval runner (scores from traces), compare/regression gate, metrics
+  final/server.py            the final app: one FastAPI server, all 8 layers (+ rate limit, feedback, ops endpoints)
+  final/static/index.html    browser chat: OAuth code + PKCE in the page, answers rendered as text only
+  final/smoke_test.py        17 end-to-end checks through the real API
 tests/                       pytest: 39 fast unit tests (no LLM) + `-m llm` golden-set gate
 docs/                        one concept guide per layer
 ```

@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -29,17 +30,17 @@ RECORD_CONTENT = os.getenv("TRACE_CONTENT") == "1"
 NS = 1e9
 
 _current: contextvars.ContextVar = contextvars.ContextVar("span", default=None)   # (trace_id, span_id)
-_db: sqlite3.Connection | None = None
+_local = threading.local()   # one connection PER THREAD: a web server calls us from a thread pool
 
 
 def db() -> sqlite3.Connection:
-    global _db
-    if _db is None:
-        _db = sqlite3.connect(TRACE_PATH)
-        _db.execute("""CREATE TABLE IF NOT EXISTS spans(trace_id TEXT, span_id TEXT, parent_id TEXT,
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        conn = _local.conn = sqlite3.connect(TRACE_PATH, timeout=10)
+        conn.execute("""CREATE TABLE IF NOT EXISTS spans(trace_id TEXT, span_id TEXT, parent_id TEXT,
                        name TEXT, start REAL, dur_ms REAL, status TEXT, attrs TEXT)""")
-        _db.execute("CREATE INDEX IF NOT EXISTS spans_trace ON spans(trace_id)")
-    return _db
+        conn.execute("CREATE INDEX IF NOT EXISTS spans_trace ON spans(trace_id)")
+    return conn
 
 
 def pseudonymise(user_id: str) -> str:
@@ -121,6 +122,29 @@ def llm_attrs(a: dict, res) -> None:
         a["ollama.load_s"] = round(get("load_duration") / NS, 3)
     if get("eval_count") and get("eval_duration"):
         a["ollama.tokens_per_s"] = round(get("eval_count") / (get("eval_duration") / NS), 1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# User feedback (docs/08 §3.5: the 👎 rate is the closest proxy to real quality)
+# ─────────────────────────────────────────────────────────────────────────────
+def trace_owner(trace_id: str) -> str | None:
+    row = db().execute("SELECT attrs FROM spans WHERE trace_id=? AND parent_id IS NULL", (trace_id,)).fetchone()
+    return json.loads(row[0]).get("user") if row else None
+
+
+def record_feedback(trace_id: str, user: str, rating: int, comment: str = "") -> None:
+    db().execute("CREATE TABLE IF NOT EXISTS feedback(trace_id TEXT PRIMARY KEY, user TEXT, rating INTEGER, "
+                 "comment TEXT, ts REAL)")
+    db().execute("INSERT OR REPLACE INTO feedback VALUES (?,?,?,?,?)",
+                 (trace_id, user, rating, _clean({"c": comment})["c"], time.time()))
+    db().commit()
+
+
+def feedback_summary() -> dict:
+    db().execute("CREATE TABLE IF NOT EXISTS feedback(trace_id TEXT PRIMARY KEY, user TEXT, rating INTEGER, "
+                 "comment TEXT, ts REAL)")
+    up, down = (db().execute("SELECT COUNT(*) FROM feedback WHERE rating=?", (r,)).fetchone()[0] for r in (1, -1))
+    return {"thumbs_up": up, "thumbs_down": down, "down_rate": round(down / (up + down), 3) if up + down else None}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

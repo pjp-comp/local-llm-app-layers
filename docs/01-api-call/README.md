@@ -376,6 +376,30 @@ ticket = Ticket.model_validate_json(res.message.content)
 print(ticket)
 ```
 
+### 6.1 Run it in this repo (stage 1)
+
+Code: [app/stage1_api_call.py](../../app/stage1_api_call.py) and the shared
+helpers in [app/llm.py](../../app/llm.py) and [app/config.py](../../app/config.py).
+
+```bash
+python app/stage1_api_call.py demo   # 5 guided experiments with the raw HTTP API
+python app/stage1_api_call.py chat   # terminal chatbot: /reset /history /model <name> /temp <t> /quit
+```
+
+| Demo | What to watch |
+|---|---|
+| 1 Basic call | The response fields: `eval_count` (tokens), durations in **nanoseconds**, tokens/second |
+| 2 Streaming | Time to first token versus total time. Streaming feels faster but isn't. |
+| 3 Statelessness | The model "remembers" only because the history is resent each time |
+| 4 Temperature | Same prompt at different temperatures and seeds: variety versus repeatability |
+| 5 Structured output | A JSON Schema in `format`, validated with Pydantic |
+
+**Change one thing:** in `chat`, run `/model llama3.2:3b` and ask the same
+question again. Compare quality and speed. Then try `/temp 1.5`.
+
+**Used later:** the fixed `num_ctx` in `config.py` comes from stage 7. Changing
+`num_ctx` between calls makes Ollama reload the model (see guide 7, section 6.1).
+
 ---
 
 ## 7. Checklist: you understand this when you can…

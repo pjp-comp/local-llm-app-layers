@@ -65,7 +65,8 @@ _EMPLOYEE = _CONTRACTOR | {"tool:get_leave_balance", "tool:list_my_tickets", "to
 ROLE_PERMS = {
     "contractor": _CONTRACTOR,
     "employee": _EMPLOYEE,
-    "hr_admin": _EMPLOYEE | {"docs:read:hr-confidential", "leave:read:any"},
+    "hr_admin": _EMPLOYEE | {"docs:read:hr-confidential", "leave:read:any",
+                             "ops:read"},   # final app: metrics + traces (observability is sensitive too)
 }
 
 # Scopes = what the CLIENT APP was allowed to do on the user's behalf (consent).
@@ -78,6 +79,9 @@ DEFAULT_SCOPE = "helpdesk:ask"                  # everything else just needs thi
 # Registered OAuth clients. Redirect URIs must match EXACTLY (OAuth 2.1).
 CLIENTS = {
     "helpdesk-cli": {"redirect_uris": {"http://127.0.0.1:8765/callback"},
+                     "allowed_scopes": {"helpdesk:ask", "tickets:write"}},
+    # final app: browser single-page app = PUBLIC client (no secret), so PKCE is what protects the code
+    "helpdesk-web": {"redirect_uris": {"http://127.0.0.1:8000/"},
                      "allowed_scopes": {"helpdesk:ask", "tickets:write"}},
 }
 
