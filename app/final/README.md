@@ -86,3 +86,24 @@ pytest -m llm                                           # golden set as a pytest
 - **No streaming:** answers return when complete, which typically takes 5–30 s
   on local models; cache hits return in milliseconds.
 - **The demo identity provider and handbook are fictional.**
+- **Single-turn:** each question is answered on its own; the app doesn't remember
+  earlier messages. Adding memory means resending the history (guide 1), deciding
+  how much to keep, and making sure the cache and guardrails still see the right
+  context.
+
+## From demo to production: what you would add
+
+Each item names the layer it belongs to, so you know which guide to reread.
+
+| Area | In this demo | In production | Layer |
+|---|---|---|---|
+| Identity | Built-in users and a dev signing secret | A real identity provider (OIDC), asymmetric keys (RS256/ES256) with rotation, refresh tokens | 5 |
+| Secrets | `AUTH_SECRET` environment variable | A secrets manager; nothing secret in code or logs | 5 |
+| State | In-memory rate limits and OAuth codes; SQLite | Shared store (Redis) and a database server, so you can run several instances | 6, 7 |
+| Vector search | numpy, all in memory | A vector database or `pgvector` once you have thousands of chunks | 3 |
+| Models | One local Ollama | A model server with queues or a hosted API; timeouts, retries and a fallback model | 1, 7 |
+| Speed | Waits for the full answer | Streaming (server-sent events), so text appears as it's generated | 1 |
+| Guardrails | Regex plus local LLM judges | The same layers, plus a tested moderation model; red-team the system regularly | 6 |
+| Observability | Spans in SQLite, a metrics endpoint | OpenTelemetry export to a tracing backend, dashboards and alerts on latency, errors and blocked rates | 8 |
+| Evals | 36 golden cases, run by hand | Run in CI on every prompt, model or retrieval change; grow the set from real failures and 👎 feedback | 8 |
+| Network | `127.0.0.1` only | HTTPS, CORS rules, security headers, a reverse proxy | 5, 6 |

@@ -14,7 +14,9 @@ Read these in order. Each layer builds on the previous one.
 | 8 | [Observability + Evals](08-observability-evals/README.md) | What happened, and is it actually good? | OpenTelemetry GenAI semconv, LLM-as-judge research |
 | ★ | [Final app](../app/final/README.md) | How do all 8 layers fit into one request? | (builds on all of the above) |
 
-New terms? See the [glossary](GLOSSARY.md).
+New terms? See the [glossary](GLOSSARY.md). Finished the course? See
+[what you can build with these layers](APPLICATIONS.md): 10 example apps,
+how to adapt this repo, and practice projects.
 
 ## How each guide is organised
 

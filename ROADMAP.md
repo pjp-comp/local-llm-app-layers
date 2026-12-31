@@ -188,8 +188,8 @@ For each stage: **read the guide → run the stage → change one thing and obse
 
 ---
 
-## Next step
+## Status
 
-Once you're happy with this roadmap:
-1. Write the 8 concept guides in `docs/`, **or**
-2. Write one guide, build its stage, and repeat (more hands-on)
+✅ Complete: all 8 guides, stages 0–8 and the final app are built. See the
+[README](README.md) for how to run each stage, and [docs/](docs/README.md) to
+start learning.

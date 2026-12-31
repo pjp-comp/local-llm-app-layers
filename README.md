@@ -2,10 +2,24 @@
 
 A small internal-assistant app built one layer at a time, fully local.
 
-**Quick start:** `python app/final/server.py`, then open http://127.0.0.1:8000 and sign in as `priya` / `priya-pass`.
-
 - 📍 Plan: [ROADMAP.md](ROADMAP.md)
 - 📚 Concept guides: [docs/](docs/README.md) · [Glossary](docs/GLOSSARY.md)
+- 🛠️ What to build next: [10 example applications](docs/APPLICATIONS.md)
+
+## Prerequisites
+
+- **Python 3.13** (the version this was built and tested with)
+- **[Ollama](https://ollama.com/download)**, running locally (the desktop app, or `ollama serve`)
+- **The models**, downloaded once:
+
+  ```bash
+  ollama pull llama3.1:8b        # main model: answers, tools, grounding judge
+  ollama pull llama3.2:3b        # small model: intent judge, greetings
+  ollama pull qwen3:1.7b         # tiny model: router comparison (stage 7)
+  ollama pull nomic-embed-text   # embeddings: RAG, router, semantic cache
+  ```
+- **Memory:** built on a 16 GB Mac. Expect 5–30 s per answer, and longer while a
+  model loads. With less RAM, use `CHAT_MODEL=llama3.2:3b` (lower quality).
 
 ## Setup
 
@@ -13,7 +27,14 @@ A small internal-assistant app built one layer at a time, fully local.
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python app/stage0_check.py          # verifies Ollama, models and sample data
+pytest                              # 39 fast tests, no models needed
 ```
+
+**Quick start (the finished app):** `python app/final/server.py`, then open
+http://127.0.0.1:8000 and sign in as `priya` / `priya-pass`.
+
+**To learn it step by step:** for each layer, read the guide in [docs/](docs/README.md),
+run its stage below, change one thing, and tick the guide's checklist.
 
 ## Stages
 
@@ -38,7 +59,7 @@ app/
   llm.py                     shared streaming chat helper with metrics (used from stage 2 on)
   prompts.py                 load + render versioned prompt templates ({{variables}})
   rag.py                     chunk by heading, embed, numpy index (auto-rebuilt), scoped retrieval
-  prompts/                   helpdesk_system.v1/v2 (stage 2), helpdesk_rag.v1 (stage 3), helpdesk_agent.v1/v2 (stage 4)
+  prompts/                   helpdesk_system.v1/v2 (stage 2), helpdesk_rag.v1 (stage 3), helpdesk_agent.v1/v2 (stage 4), helpdesk_faq.v1 (stage 7)
   data/handbook/             sample company policies (fictional "Acme Corp")
     hr-confidential/         HR-admin-only docs (used for RBAC in stage 5)
   stage0_check.py
@@ -63,7 +84,8 @@ app/
   final/static/index.html    browser chat: OAuth code + PKCE in the page, answers rendered as text only
   final/smoke_test.py        17 end-to-end checks through the real API
 tests/                       pytest: 39 fast unit tests (no LLM) + `-m llm` golden-set gate
-docs/                        one concept guide per layer
+docs/                        one concept guide per layer, plus GLOSSARY.md and APPLICATIONS.md
+.github/workflows/tests.yml  runs the unit tests on every push
 ```
 
 Demo users (stage 5+): `priya`, `alex` (employee), `sam` (hr_admin), `casey` (contractor); password = `<username>-pass`. Fictional data, demo only.
